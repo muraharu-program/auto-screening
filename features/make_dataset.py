@@ -26,6 +26,9 @@ def make_dataset(features_dict, up_days=None, up_rate=None):
         # ラベル: N営業日後の騰落率
         df["future_close"]  = df["Close"].shift(-up_days)
         df["future_return"]  = (df["future_close"] - df["Close"]) / df["Close"]
+        # 末尾 up_days 行は未来の終値がなく正解が未確定なので除外する
+        # （NaN >= up_rate は False になり、除外しないと target=0 として混入する）
+        df = df[df["future_return"].notna()].copy()
         df["target"] = (df["future_return"] >= up_rate).astype(int)
         df["code"] = code
         dfs.append(df)
