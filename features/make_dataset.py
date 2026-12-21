@@ -39,8 +39,11 @@ def make_dataset(features_dict, up_days=None, up_rate=None):
     dataset = pd.concat(dfs, ignore_index=True)
 
     # 使用する特徴量カラムだけ + target + code を残す
+    # Date は時系列での学習/検証分割に使う（特徴量には含めない）
     keep_cols = [c for c in FEATURE_COLS if c in dataset.columns]
     keep_cols += ["target", "code"]
+    if "Date" in dataset.columns:
+        keep_cols.append("Date")
     dataset = dataset[keep_cols].dropna()
 
     print(f"データセット: {len(dataset)} 行, target=1 比率: {dataset['target'].mean():.3f}")
