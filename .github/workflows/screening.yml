@@ -12,7 +12,16 @@ on:
     # 日次cronとは別の式にしないと github.event.schedule で区別できない。
     # 毎時0分は混雑で遅延しやすいため分をずらしている。
     - cron: '17 10 * * 1'
+  # 手動実行: Actions 画面の「Run workflow」で実行内容を選ぶ
   workflow_dispatch:
+    inputs:
+      mode:
+        description: '実行内容（screening: スクリーニング＋通知 / retrain: ハイブリッド再学習）'
+        type: choice
+        options:
+          - screening
+          - retrain
+        default: screening
 
 permissions:
   contents: write
@@ -20,8 +29,8 @@ permissions:
 jobs:
   screening:
     runs-on: ubuntu-latest
-    # 再学習用の cron ではスクリーニングを走らせない（重複通知の防止）
-    if: github.event.schedule != '17 10 * * 1'
+    # 再学習用の cron・手動の retrain ではスクリーニングを走らせない（重複通知の防止）
+    if: github.event.schedule != '17 10 * * 1' && inputs.mode != 'retrain'
     env:
       LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
       LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
@@ -67,7 +76,7 @@ jobs:
   # モデル再学習は週 1 回（月曜）だけ — ハイブリッド学習
   retrain:
     runs-on: ubuntu-latest
-    if: github.event.schedule == '17 10 * * 1'
+    if: github.event.schedule == '17 10 * * 1' || inputs.mode == 'retrain'
     env:
       LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
       LINE_USER_ID: ${{ secrets.LINE_USER_ID }}

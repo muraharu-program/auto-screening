@@ -252,7 +252,7 @@ python main.py --screen
 | 平日 10:00 / 13:00 / 16:00 JST | 地合い判定（10時・13時は `--regime-only` 実行）、16時はハイブリッドスクリーニング + 通知 + 結果コミット |
 | 月曜 19:17 JST | ハイブリッドモデル再学習 + モデルをリポジトリにコミット（翌営業日のスクリーニングから新モデルを使用） |
 
-手動実行も可能です（GitHub Actions → workflow_dispatch）。
+手動実行も可能です（GitHub Actions → Daily Stock Screening → Run workflow）。`mode` で `screening`（スクリーニング＋通知）か `retrain`（ハイブリッド再学習＋モデルのコミット）を選びます。
 
 ### 自動コミット
 
