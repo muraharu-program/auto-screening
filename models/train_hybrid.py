@@ -14,8 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import lightgbm as lgb
 import joblib
 import numpy as np
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score, roc_auc_score
+
+from models.validation import time_split, describe_split, evaluate, format_metrics
 
 from config import (
     FEATURE_COLS,
@@ -42,24 +42,15 @@ def _get_lgbm_params():
     )
 
 
-def _evaluate(model, X_val, y_val):
-    """Accuracy / AUC を返す"""
-    y_pred = model.predict(X_val)
-    y_proba = model.predict_proba(X_val)[:, 1]
-    acc = accuracy_score(y_val, y_pred)
-    try:
-        auc = roc_auc_score(y_val, y_proba)
-    except ValueError:
-        auc = float("nan")
-    return acc, auc
-
-
 # ------------------------------------------------------------------ #
 #  グローバルモデル学習
 # ------------------------------------------------------------------ #
 def train_global_model(dataset, model_path=None):
     """
     全銘柄結合データでグローバルモデルを学習・保存する。
+
+    1. 日付で学習/検証に分割し（間に UP_DAYS 営業日の空白）、検証期間で評価する
+    2. 評価後、直近まで含む全期間のデータで学習し直したモデルを保存する
 
     Parameters
     ----------
@@ -77,18 +68,23 @@ def train_global_model(dataset, model_path=None):
         model_path = GLOBAL_MODEL_PATH
 
     feature_cols = [c for c in FEATURE_COLS if c in dataset.columns]
-    X = dataset[feature_cols]
-    y = dataset["target"]
 
-    X_train, X_val, y_train, y_val = train_test_split(
-        X, y, test_size=0.2, shuffle=False
-    )
+    # --- 1. 時系列分割で評価 ---
+    train_df, val_df = time_split(dataset)
+    print(f"[Global] 検証用分割: {describe_split(train_df, val_df)}")
 
+    eval_model = lgb.LGBMClassifier(**_get_lgbm_params())
+    eval_model.fit(train_df[feature_cols], train_df["target"])
+    metrics = evaluate(eval_model, val_df[feature_cols], val_df["target"])
+    print(f"[Global] 検証 {format_metrics(metrics)}")
+
+    del eval_model, train_df, val_df
+    gc.collect()
+
+    # --- 2. 全期間で学習し直して保存 ---
     model = lgb.LGBMClassifier(**_get_lgbm_params())
-    model.fit(X_train, y_train, eval_set=[(X_val, y_val)])
-
-    acc, auc = _evaluate(model, X_val, y_val)
-    print(f"[Global] Accuracy: {acc:.4f}, AUC: {auc:.4f}")
+    model.fit(dataset[feature_cols], dataset["target"])
+    print(f"[Global] 全期間 {len(dataset)} 行で再学習")
 
     # 特徴量重要度 Top10
     imp = sorted(
@@ -107,12 +103,14 @@ def train_global_model(dataset, model_path=None):
 
 
 # ------------------------------------------------------------------ #
-#  ローカル（個別銘柄）モデル学習 — 225 銘柄ループ
+#  ローカル（個別銘柄）モデル学習 — 銘柄ごとのループ
 # ------------------------------------------------------------------ #
 def train_local_models(dataset, local_dir=None, min_samples=None, sleep_sec=None):
     """
     銘柄ごとにローカルモデルを学習し、local_dir 以下に保存する。
     データが少ない銘柄はスキップされる。
+    運用で使うモデルなので、直近まで含む全期間のデータで学習する
+    （以前は末尾 20% を検証用に外していたが、評価には使っていなかった）。
 
     Parameters
     ----------
@@ -167,17 +165,12 @@ def train_local_models(dataset, local_dir=None, min_samples=None, sleep_sec=None
             continue
 
         try:
-            X_train, X_val, y_train, y_val = train_test_split(
-                X, y, test_size=0.2, shuffle=False
-            )
-
-            # 検証データのクラスが 1 種類の場合でも学習自体は行う
             local_params = _get_lgbm_params()
             local_params["n_estimators"] = 150       # ローカルは軽めに
             local_params["min_child_samples"] = 10   # サンプル少ないので緩和
 
             model = lgb.LGBMClassifier(**local_params)
-            model.fit(X_train, y_train, eval_set=[(X_val, y_val)])
+            model.fit(X, y)
 
             # 保存
             safe_ticker = ticker.replace(".", "_")    # ファイル名安全化
@@ -192,7 +185,7 @@ def train_local_models(dataset, local_dir=None, min_samples=None, sleep_sec=None
         # --- リソース解放 ---
         del ticker_data, X, y
         try:
-            del X_train, X_val, y_train, y_val, model
+            del model
         except NameError:
             pass
         gc.collect()
@@ -215,7 +208,7 @@ def train_local_models(dataset, local_dir=None, min_samples=None, sleep_sec=None
 def train_hybrid(dataset):
     """
     1. グローバルモデル学習
-    2. ローカルモデル学習（225 銘柄ループ）
+    2. ローカルモデル学習（銘柄ごとのループ）
     """
     print("\n" + "=" * 60)
     print("  ハイブリッドモデル学習パイプライン")
@@ -255,6 +248,7 @@ if __name__ == "__main__":
         df = pd.DataFrame({c: np.random.rand(n_per_ticker) for c in FEATURE_COLS})
         df["target"] = np.random.randint(0, 2, n_per_ticker)
         df["code"] = t
+        df["Date"] = pd.date_range("2023-01-01", periods=n_per_ticker)
         dfs.append(df)
     dataset = pd.concat(dfs, ignore_index=True)
 
